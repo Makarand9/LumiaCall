@@ -1,0 +1,77 @@
+name: Build LumiaCall W10M (1511 ARM32)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack uploaded LumiaCall archive if present
+        shell: pwsh
+        run: |
+          $arch = Get-ChildItem -Path "." -Filter "*LumiaCall*.zip" | Select-Object -First 1
+          if ($arch) {
+            Write-Host "Unpacking $($arch.Name)..."
+            Expand-Archive -Path $arch.FullName -DestinationPath "unpacked" -Force
+          }
+          $proj = Get-ChildItem -Path "." -Recurse -Filter "LumiaCall.csproj" | Select-Object -First 1
+          if (-not $proj) { throw "LumiaCall.csproj not found!" }
+          "PROJ_PATH=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "APP_DIR=$($proj.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup NuGet
+        uses: nuget/setup-nuget@v2
+
+      - name: Create self-signed sideload certificate
+        shell: pwsh
+        run: |
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=LumiaCall" -KeyUsage DigitalSignature -FriendlyName "LumiaCall Dev Cert" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pwd = ConvertTo-SecureString -String "LumiaCall1511!" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$env:APP_DIR\LumiaCall_TempKey.pfx" -Password $pwd
+          Export-Certificate -Cert $cert -FilePath "$env:APP_DIR\LumiaCall.cer"
+
+      - name: Restore NuGet (project.json)
+        shell: pwsh
+        run: nuget restore "$env:PROJ_PATH"
+
+      - name: Build ARM32 Appx (MinVersion 10.0.10586.0 / 1511)
+        shell: pwsh
+        run: >
+          msbuild "$env:PROJ_PATH"
+          /p:Configuration=Release
+          /p:Platform=ARM
+          /p:AppxBundle=Never
+          /p:UapAppxPackageBuildMode=SideloadOnly
+          /p:AppxPackageSigningEnabled=true
+          /p:PackageCertificateKeyFile=LumiaCall_TempKey.pfx
+          /p:PackageCertificatePassword=LumiaCall1511!
+          /p:GenerateAppxPackageOnBuild=true
+
+      - name: Package Release Files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_out | Out-Null
+          Copy-Item "$env:APP_DIR\LumiaCall.cer" "release_out\LumiaCall.cer"
+          Get-ChildItem "$env:APP_DIR\AppPackages" -Recurse -Filter "*.appx" | Copy-Item -Destination "release_out\" -Force
+          Compress-Archive -Path "$env:APP_DIR\AppPackages\*", "$env:APP_DIR\LumiaCall.cer" -DestinationPath "release_out\LumiaCall-W10M-1511-ARM.zip" -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: LumiaCall W10M 1511 (Build ${{ github.run_number }})
+          make_latest: true
+          files: |
+            release_out/*
+            
