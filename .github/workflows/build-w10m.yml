@@ -14,24 +14,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack uploaded LumiaCall archive if present
+      - name: Unpack and align SDK for windows-2022 (MinVersion 1511)
         shell: pwsh
         run: |
           $arch = Get-ChildItem -Path "." -Filter "*LumiaCall*.zip" | Select-Object -First 1
           if ($arch) {
-            Write-Host "Unpacking $($arch.Name)..."
             Expand-Archive -Path $arch.FullName -DestinationPath "unpacked" -Force
           }
           $proj = Get-ChildItem -Path "." -Recurse -Filter "LumiaCall.csproj" | Select-Object -First 1
           if (-not $proj) { throw "LumiaCall.csproj not found!" }
+          $dir = $proj.DirectoryName
+
+          # Remove legacy project.json and use PackageReference 6.2.14 + SDK 10.0.19041.0 (MinVersion stays 10.0.10586.0)
+          Remove-Item "$dir\project.json" -ErrorAction SilentlyContinue
+          $xml = Get-Content $proj.FullName -Raw
+          $xml = $xml -replace 'ToolsVersion="14.0"', 'ToolsVersion="15.0"'
+          $xml = $xml -replace '<TargetPlatformVersion>10\.0\.10586\.0</TargetPlatformVersion>', '<TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion>'
+          $xml = $xml -replace '<None Include="project\.json"\s*/>', '<PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform"><Version>6.2.14</Version></PackageReference>'
+          Set-Content $proj.FullName -Value $xml -Encoding UTF8
+
           "PROJ_PATH=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "APP_DIR=$($proj.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "APP_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
-
-      - name: Setup NuGet
-        uses: nuget/setup-nuget@v2
 
       - name: Create self-signed sideload certificate
         shell: pwsh
@@ -41,9 +47,9 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath "$env:APP_DIR\LumiaCall_TempKey.pfx" -Password $pwd
           Export-Certificate -Cert $cert -FilePath "$env:APP_DIR\LumiaCall.cer"
 
-      - name: Restore NuGet (project.json)
+      - name: Restore NuGet packages
         shell: pwsh
-        run: nuget restore "$env:PROJ_PATH"
+        run: msbuild "$env:PROJ_PATH" /t:Restore /p:Configuration=Release /p:Platform=ARM
 
       - name: Build ARM32 Appx (MinVersion 10.0.10586.0 / 1511)
         shell: pwsh
