@@ -38,6 +38,13 @@ jobs:
           $man = $man -replace 'http://schemas\.microsoft\.com/appx/manifest/phone/windows10', 'http://schemas.microsoft.com/appx/2014/phone/manifest'
           Set-Content "$dir\Package.appxmanifest" -Value $man -Encoding UTF8
 
+          # Fix Lumia 930 AudioGraph FormatNotSupported: use SystemDefault native IEEE Float
+          $aud = Get-Content "$dir\Services\LumiaAudioEngine.cs" -Raw
+          $aud = $aud -replace 'settings\.QuantumSizeSelectionMode = QuantumSizeSelectionMode\.LowestLatency;', 'settings.QuantumSizeSelectionMode = QuantumSizeSelectionMode.SystemDefault;'
+          $aud = $aud -replace 'settings\.EncodingProperties = AudioEncodingProperties\.CreatePcm\(16000, 1, 32\);', '// Use hardware-native IEEE Float encoding (fixes FormatNotSupported on Lumia 930)'
+          $aud = $aud -replace '_playbackInNode = _graph\.CreateFrameInputNode\(_graph\.EncodingProperties\);', 'var monoFloat = AudioEncodingProperties.CreatePcm((uint)GraphSampleRate, 1, 32); monoFloat.Subtype = MediaEncodingSubtypes.Float; _playbackInNode = _graph.CreateFrameInputNode(monoFloat);'
+          Set-Content "$dir\Services\LumiaAudioEngine.cs" -Value $aud -Encoding UTF8
+
           "PROJ_PATH=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
           "APP_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
