@@ -25,13 +25,18 @@ jobs:
           if (-not $proj) { throw "LumiaCall.csproj not found!" }
           $dir = $proj.DirectoryName
 
-          # Remove legacy project.json and use PackageReference 6.2.14 + SDK 10.0.19041.0 (MinVersion stays 10.0.10586.0)
+          # Align SDK to 10.0.19041.0 + PackageReference 6.2.14 (MinVersion stays 10.0.10586.0 / 1511)
           Remove-Item "$dir\project.json" -ErrorAction SilentlyContinue
           $xml = Get-Content $proj.FullName -Raw
           $xml = $xml -replace 'ToolsVersion="14.0"', 'ToolsVersion="15.0"'
           $xml = $xml -replace '<TargetPlatformVersion>10\.0\.10586\.0</TargetPlatformVersion>', '<TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion>'
           $xml = $xml -replace '<None Include="project\.json"\s*/>', '<PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform"><Version>6.2.14</Version></PackageReference>'
           Set-Content $proj.FullName -Value $xml -Encoding UTF8
+
+          # Fix PhoneIdentity XML namespace in Package.appxmanifest
+          $man = Get-Content "$dir\Package.appxmanifest" -Raw
+          $man = $man -replace 'http://schemas\.microsoft\.com/appx/manifest/phone/windows10', 'http://schemas.microsoft.com/appx/2014/phone/manifest'
+          Set-Content "$dir\Package.appxmanifest" -Value $man -Encoding UTF8
 
           "PROJ_PATH=$($proj.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
           "APP_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
